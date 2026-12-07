@@ -3,6 +3,12 @@ import { actionMatchesPattern, expandIamActions, matchesAnyAction } from '@actse
 import { ShrinkValidationError } from './errors.js'
 import { validateShrinkResults } from './validate.js'
 
+const CONSECUTIVE_ASTERISKS = /\*+/g
+const ASTERISK = /\*/g
+const wildcardActionRegexes = new Map<string, RegExp>()
+const ACTION_PART_BOUNDARY = /(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?=[*])|(?<=[*])/
+const patternRegexes = new Map<string, RegExp>()
+
 export type ActionAccessLevel = 'read' | 'write' | 'list' | 'tagging' | 'permissions'
 export const allActionAccessLevels: ActionAccessLevel[] = [
   'read',
@@ -342,7 +348,7 @@ export function reduceAction(
  * @returns the action with consecutive asterisks collapsed into a single asterisk
  */
 export function collapseAsterisks(wildcardAction: string): string {
-  return wildcardAction.replace(/\*+/g, '*')
+  return wildcardAction.replace(CONSECUTIVE_ASTERISKS, '*')
 }
 
 /**
@@ -352,9 +358,13 @@ export function collapseAsterisks(wildcardAction: string): string {
  * @returns a regular expression that will match the wildcard action
  */
 export function regexForWildcardAction(wildcardAction: string): RegExp {
-  wildcardAction = collapseAsterisks(wildcardAction)
-  const pattern = '^' + wildcardAction.replace(/\*/g, '.*?') + '$'
-  return new RegExp(pattern, 'i')
+  let regex = wildcardActionRegexes.get(wildcardAction)
+  if (regex === undefined) {
+    const pattern = '^' + collapseAsterisks(wildcardAction).replace(ASTERISK, '.*?') + '$'
+    regex = new RegExp(pattern, 'i')
+    wildcardActionRegexes.set(wildcardAction, regex)
+  }
+  return regex
 }
 
 /**
@@ -388,7 +398,7 @@ export function splitActionIntoParts(input: string): string[] {
   // Split the string using a regex that finds transitions from lower to upper case or asterisks
   // and keeps sequences of uppercase letters together
   // return input.split(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/);
-  return input.split(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?=[*])|(?<=[*])/)
+  return input.split(ACTION_PART_BOUNDARY)
 }
 
 /**
@@ -493,12 +503,11 @@ export function consolidateWildcardPatterns(patterns: string[]): string[] {
  * @param specific the specific string, e.g. 's3:GetObject'
  * @returns true if the specific string matches the general pattern
  */
-const patternRegexes = new Map<string, RegExp>()
 function matchesPattern(general: string, specific: string): boolean {
   if (!general.includes('*')) return general === specific
   let regex = patternRegexes.get(general)
   if (regex === undefined) {
-    regex = new RegExp('^' + general.replace(/\*/g, '.*') + '$')
+    regex = new RegExp('^' + general.replace(ASTERISK, '.*') + '$')
     patternRegexes.set(general, regex)
   }
   return regex.test(specific)
