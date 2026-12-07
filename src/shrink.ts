@@ -452,24 +452,39 @@ export function consolidateWildcardPatterns(patterns: string[]): string[] {
   // Sort patterns to handle simpler cases first
   patterns.sort((a, b) => b.length - a.length)
 
-  let consolidatedPatterns: string[] = []
+  // A pattern without an asterisk matches only itself, so only wildcard patterns can cover or subsume another one.
+  const consolidatedPatterns = new Set<string>()
+  const wildcards = new Set<string>()
   for (const pattern of patterns) {
     //If it's already covered, skip it
-    const coveredByExistingPattern = consolidatedPatterns.some((consolidated) =>
-      matchesPattern(consolidated, pattern)
-    )
+    if (consolidatedPatterns.has(pattern)) {
+      continue
+    }
+    let coveredByExistingPattern = false
+    for (const consolidated of wildcards) {
+      if (matchesPattern(consolidated, pattern)) {
+        coveredByExistingPattern = true
+        break
+      }
+    }
     if (coveredByExistingPattern) {
       continue
     }
 
     //If it subsumes any existing patterns, remove them
-    consolidatedPatterns = consolidatedPatterns.filter(
-      (consolidated) => !matchesPattern(pattern, consolidated)
-    )
+    if (pattern.includes('*')) {
+      for (const consolidated of consolidatedPatterns) {
+        if (matchesPattern(pattern, consolidated)) {
+          consolidatedPatterns.delete(consolidated)
+          wildcards.delete(consolidated)
+        }
+      }
+      wildcards.add(pattern)
+    }
 
-    consolidatedPatterns.push(pattern)
+    consolidatedPatterns.add(pattern)
   }
-  return consolidatedPatterns
+  return [...consolidatedPatterns]
 }
 
 /**
@@ -478,8 +493,14 @@ export function consolidateWildcardPatterns(patterns: string[]): string[] {
  * @param specific the specific string, e.g. 's3:GetObject'
  * @returns true if the specific string matches the general pattern
  */
+const patternRegexes = new Map<string, RegExp>()
 function matchesPattern(general: string, specific: string): boolean {
-  const regex = new RegExp('^' + general.replace(/\*/g, '.*') + '$')
+  if (!general.includes('*')) return general === specific
+  let regex = patternRegexes.get(general)
+  if (regex === undefined) {
+    regex = new RegExp('^' + general.replace(/\*/g, '.*') + '$')
+    patternRegexes.set(general, regex)
+  }
   return regex.test(specific)
 }
 
