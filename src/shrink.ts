@@ -3,11 +3,9 @@ import { actionMatchesPattern, expandIamActions, matchesAnyAction } from '@actse
 import { ShrinkValidationError } from './errors.js'
 import { validateShrinkResults } from './validate.js'
 
+const ASTERISKS = /\*/g
 const CONSECUTIVE_ASTERISKS = /\*+/g
-const ASTERISK = /\*/g
-const wildcardActionRegexes = new Map<string, RegExp>()
 const ACTION_PART_BOUNDARY = /(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?=[*])|(?<=[*])/
-const patternRegexes = new Map<string, RegExp>()
 
 export type ActionAccessLevel = 'read' | 'write' | 'list' | 'tagging' | 'permissions'
 export const allActionAccessLevels: ActionAccessLevel[] = [
@@ -358,13 +356,9 @@ export function collapseAsterisks(wildcardAction: string): string {
  * @returns a regular expression that will match the wildcard action
  */
 export function regexForWildcardAction(wildcardAction: string): RegExp {
-  let regex = wildcardActionRegexes.get(wildcardAction)
-  if (regex === undefined) {
-    const pattern = '^' + collapseAsterisks(wildcardAction).replace(ASTERISK, '.*?') + '$'
-    regex = new RegExp(pattern, 'i')
-    wildcardActionRegexes.set(wildcardAction, regex)
-  }
-  return regex
+  wildcardAction = collapseAsterisks(wildcardAction)
+  const pattern = '^' + wildcardAction.replace(ASTERISKS, '.*?') + '$'
+  return new RegExp(pattern, 'i')
 }
 
 /**
@@ -462,55 +456,44 @@ export function consolidateWildcardPatterns(patterns: string[]): string[] {
   // Sort patterns to handle simpler cases first
   patterns.sort((a, b) => b.length - a.length)
 
-  // A pattern without an asterisk matches only itself, so only wildcard patterns can cover or subsume another one.
-  const consolidatedPatterns = new Set<string>()
-  const wildcards = new Set<string>()
+  const matchesPattern = patternMatcher()
+  let consolidatedPatterns: string[] = []
   for (const pattern of patterns) {
     //If it's already covered, skip it
-    if (consolidatedPatterns.has(pattern)) {
-      continue
-    }
-    let coveredByExistingPattern = false
-    for (const consolidated of wildcards) {
-      if (matchesPattern(consolidated, pattern)) {
-        coveredByExistingPattern = true
-        break
-      }
-    }
+    const coveredByExistingPattern = consolidatedPatterns.some((consolidated) =>
+      matchesPattern(consolidated, pattern)
+    )
     if (coveredByExistingPattern) {
       continue
     }
 
     //If it subsumes any existing patterns, remove them
-    if (pattern.includes('*')) {
-      for (const consolidated of consolidatedPatterns) {
-        if (matchesPattern(pattern, consolidated)) {
-          consolidatedPatterns.delete(consolidated)
-          wildcards.delete(consolidated)
-        }
-      }
-      wildcards.add(pattern)
-    }
+    consolidatedPatterns = consolidatedPatterns.filter(
+      (consolidated) => !matchesPattern(pattern, consolidated)
+    )
 
-    consolidatedPatterns.add(pattern)
+    consolidatedPatterns.push(pattern)
   }
-  return [...consolidatedPatterns]
+  return consolidatedPatterns
 }
 
 /**
- * Checks a specific string against a general pattern
- * @param general the general pattern, e.g. 's3:Get*'
- * @param specific the specific string, e.g. 's3:GetObject'
- * @returns true if the specific string matches the general pattern
+ * Creates a function that checks a specific string against a general pattern,
+ * compiling each general pattern into a regex only once.
+ *
+ * @returns a function that returns true if the specific string (e.g. 's3:GetObject')
+ *   matches the general pattern (e.g. 's3:Get*')
  */
-function matchesPattern(general: string, specific: string): boolean {
-  if (!general.includes('*')) return general === specific
-  let regex = patternRegexes.get(general)
-  if (regex === undefined) {
-    regex = new RegExp('^' + general.replace(ASTERISK, '.*') + '$')
-    patternRegexes.set(general, regex)
+function patternMatcher(): (general: string, specific: string) => boolean {
+  const regexes = new Map<string, RegExp>()
+  return (general, specific) => {
+    let regex = regexes.get(general)
+    if (regex === undefined) {
+      regex = new RegExp('^' + general.replace(ASTERISKS, '.*') + '$')
+      regexes.set(general, regex)
+    }
+    return regex.test(specific)
   }
-  return regex.test(specific)
 }
 
 /**
