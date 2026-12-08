@@ -20,7 +20,10 @@ import {
 } from './shrink.js'
 import { validateShrinkResults } from './validate.js'
 
-vi.mock('@actsecurity/iam-expand')
+vi.mock('@actsecurity/iam-expand', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@actsecurity/iam-expand')>()
+  return { ...actual, expandIamActions: vi.fn(), matchesAnyAction: vi.fn() }
+})
 vi.mock('@actsecurity/iam-data')
 vi.mock('./validate.js')
 
@@ -967,5 +970,35 @@ describe('shrink.ts', () => {
       //Then we should get true
       expect(result).toBe(true)
     })
+  })
+})
+
+describe('case-sensitive pattern consolidation', () => {
+  it('retains patterns that overlap only ignoring case', () => {
+    //Given distinct whole-word patterns
+    const patterns = ['svc:*Profiles', 'svc:*Files', 'svc:Get*Metadata', 'svc:Get*Data']
+    //When consolidating
+    const result = consolidateWildcardPatterns(patterns)
+    //Then both variants remain
+    expect(result).toEqual(['svc:Get*Metadata', 'svc:*Profiles', 'svc:Get*Data', 'svc:*Files'])
+  })
+})
+
+describe('wildcard matcher regression cases', () => {
+  it('consolidates repeated literals and wildcard patterns without ignoring case', () => {
+    //Given duplicates, overlapping wildcards and a differently cased literal
+    const patterns = ['GetObject', 'GetObject', 'Get*', 'getObject', 'Put*', 'Put*']
+    //When consolidating
+    const result = consolidateWildcardPatterns(patterns)
+    //Then only case-sensitive covered patterns are removed
+    expect(result).toEqual(['getObject', 'Get*', 'Put*'])
+  })
+
+  it('uses IAM question-mark and case-insensitive matching for action checks', () => {
+    //Given a single-character IAM wildcard
+    //When checking matching and nonmatching actions
+    //Then case and question-mark semantics follow iam-expand
+    expect(wildcardActionMatchesAnyString('Get?', ['getX'])).toBe(true)
+    expect(wildcardActionMatchesAnyString('Get?', ['GetXY'])).toBe(false)
   })
 })
