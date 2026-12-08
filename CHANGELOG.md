@@ -1,3 +1,12 @@
+## [0.1.108](https://github.com/act-security-labs/iam-shrink/compare/v0.1.107...v0.1.108) (2026-12-08)
+
+
+### Performance Improvements
+
+* cache compiled wildcard regexes and skip literal patterns when consolidating ([56b6c74](https://github.com/act-security-labs/iam-shrink/commit/56b6c7428f2f3503071a8003ff01c1a1f34567ae))
+* cache wildcard action regexes, hoist static regexes, and lint for in-function regexes ([4542540](https://github.com/act-security-labs/iam-shrink/commit/454254076994a57c82e9fdec37fe341ca5517ce3))
+* use wildcard matchers without regex caching ([a4ce4df](https://github.com/act-security-labs/iam-shrink/commit/a4ce4dfd75006a40ef08285be0efc1bd98630b1a))
+
 ## [0.1.107](https://github.com/act-security-labs/iam-shrink/compare/v0.1.106...v0.1.107) (2026-12-05)
 
 ## [0.1.106](https://github.com/act-security-labs/iam-shrink/compare/v0.1.105...v0.1.106) (2026-11-28)
