@@ -3,6 +3,9 @@ import { actionMatchesPattern, expandIamActions, matchesAnyAction } from '@actse
 import { ShrinkValidationError } from './errors.js'
 import { validateShrinkResults } from './validate.js'
 
+const ASTERISK = /\*/g
+const CONSECUTIVE_ASTERISKS = /\*+/g
+const ACTION_PART_BOUNDARY = /(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?=[*])|(?<=[*])/
 export type ActionAccessLevel = 'read' | 'write' | 'list' | 'tagging' | 'permissions'
 export const allActionAccessLevels: ActionAccessLevel[] = [
   'read',
@@ -342,7 +345,7 @@ export function reduceAction(
  * @returns the action with consecutive asterisks collapsed into a single asterisk
  */
 export function collapseAsterisks(wildcardAction: string): string {
-  return wildcardAction.replace(/\*+/g, '*')
+  return wildcardAction.replace(CONSECUTIVE_ASTERISKS, '*')
 }
 
 /**
@@ -352,9 +355,7 @@ export function collapseAsterisks(wildcardAction: string): string {
  * @returns a regular expression that will match the wildcard action
  */
 export function regexForWildcardAction(wildcardAction: string): RegExp {
-  wildcardAction = collapseAsterisks(wildcardAction)
-  const pattern = '^' + wildcardAction.replace(/\*/g, '.*?') + '$'
-  return new RegExp(pattern, 'i')
+  return new RegExp('^' + collapseAsterisks(wildcardAction).replace(ASTERISK, '.*?') + '$', 'i')
 }
 
 /**
@@ -365,9 +366,8 @@ export function regexForWildcardAction(wildcardAction: string): RegExp {
  * @returns true if the wildcard action matches any of the strings
  */
 export function wildcardActionMatchesAnyString(wildcardAction: string, strings: string[]): boolean {
-  const regex = regexForWildcardAction(wildcardAction)
   for (const string of strings) {
-    if (regex.test(string)) {
+    if (actionMatchesPattern(string, wildcardAction)) {
       return true
     }
   }
@@ -388,7 +388,7 @@ export function splitActionIntoParts(input: string): string[] {
   // Split the string using a regex that finds transitions from lower to upper case or asterisks
   // and keeps sequences of uppercase letters together
   // return input.split(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/);
-  return input.split(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?=[*])|(?<=[*])/)
+  return input.split(ACTION_PART_BOUNDARY)
 }
 
 /**
@@ -452,24 +452,39 @@ export function consolidateWildcardPatterns(patterns: string[]): string[] {
   // Sort patterns to handle simpler cases first
   patterns.sort((a, b) => b.length - a.length)
 
-  let consolidatedPatterns: string[] = []
+  // A pattern without an asterisk matches only itself, so only wildcard patterns can cover or subsume another one.
+  const consolidatedPatterns = new Set<string>()
+  const wildcards = new Set<string>()
   for (const pattern of patterns) {
     //If it's already covered, skip it
-    const coveredByExistingPattern = consolidatedPatterns.some((consolidated) =>
-      matchesPattern(consolidated, pattern)
-    )
+    if (consolidatedPatterns.has(pattern)) {
+      continue
+    }
+    let coveredByExistingPattern = false
+    for (const consolidated of wildcards) {
+      if (matchesPattern(consolidated, pattern)) {
+        coveredByExistingPattern = true
+        break
+      }
+    }
     if (coveredByExistingPattern) {
       continue
     }
 
     //If it subsumes any existing patterns, remove them
-    consolidatedPatterns = consolidatedPatterns.filter(
-      (consolidated) => !matchesPattern(pattern, consolidated)
-    )
+    if (pattern.includes('*')) {
+      for (const consolidated of consolidatedPatterns) {
+        if (matchesPattern(pattern, consolidated)) {
+          consolidatedPatterns.delete(consolidated)
+          wildcards.delete(consolidated)
+        }
+      }
+      wildcards.add(pattern)
+    }
 
-    consolidatedPatterns.push(pattern)
+    consolidatedPatterns.add(pattern)
   }
-  return consolidatedPatterns
+  return [...consolidatedPatterns]
 }
 
 /**
@@ -479,8 +494,32 @@ export function consolidateWildcardPatterns(patterns: string[]): string[] {
  * @returns true if the specific string matches the general pattern
  */
 function matchesPattern(general: string, specific: string): boolean {
-  const regex = new RegExp('^' + general.replace(/\*/g, '.*') + '$')
-  return regex.test(specific)
+  let patternIndex = 0
+  let candidateIndex = 0
+  let starIndex = -1
+  let retryIndex = 0
+  while (candidateIndex < specific.length) {
+    if (patternIndex < general.length && general[patternIndex] === '*') {
+      starIndex = patternIndex++
+      retryIndex = candidateIndex
+      continue
+    }
+    if (patternIndex < general.length && general[patternIndex] === specific[candidateIndex]) {
+      patternIndex++
+      candidateIndex++
+      continue
+    }
+    if (starIndex !== -1) {
+      patternIndex = starIndex + 1
+      candidateIndex = ++retryIndex
+      continue
+    }
+    return false
+  }
+  while (patternIndex < general.length && general[patternIndex] === '*') {
+    patternIndex++
+  }
+  return patternIndex === general.length
 }
 
 /**
