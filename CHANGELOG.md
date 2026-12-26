@@ -1,3 +1,5 @@
+## [0.1.111](https://github.com/act-security-labs/iam-shrink/compare/v0.1.110...v0.1.111) (2026-12-26)
+
 ## [0.1.110](https://github.com/act-security-labs/iam-shrink/compare/v0.1.109...v0.1.110) (2026-12-19)
 
 ## [0.1.109](https://github.com/act-security-labs/iam-shrink/compare/v0.1.108...v0.1.109) (2026-12-12)
